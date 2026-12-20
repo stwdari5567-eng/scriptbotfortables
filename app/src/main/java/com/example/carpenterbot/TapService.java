@@ -19,10 +19,15 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.view.accessibility.AccessibilityEvent;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
 
 public class TapService extends AccessibilityService {
     static volatile TapService instance;
@@ -121,41 +126,92 @@ public class TapService extends AccessibilityService {
             }
         });
 
-        TextView cycleDisplay = new TextView(this);
-        cycleDisplay.setTextColor(Color.WHITE);
-        cycleDisplay.setTextSize(13);
-        cycleDisplay.setGravity(Gravity.CENTER);
-        cycleDisplay.setMinWidth(dp(30));
-        updateCycleDisplay(cycleDisplay);
-
+        Button start = floatingButton("Старт");
+        Button stop = floatingButton("Стоп");
+        EditText cycleInput = new EditText(this);
+        cycleInput.setTextColor(Color.WHITE);
+        cycleInput.setTextSize(13);
+        cycleInput.setGravity(Gravity.CENTER);
+        cycleInput.setSingleLine(true);
+        cycleInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        cycleInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(10)});
+        cycleInput.setFocusableInTouchMode(true);
+        cycleInput.setSelectAllOnFocus(true);
+        cycleInput.setText(String.valueOf(savedCycleCount()));
         Button decrease = floatingButton("−");
         Button increase = floatingButton("+");
         Button infinite = floatingButton("∞");
-        Button start = floatingButton("Старт");
-        Button stop = floatingButton("Стоп");
-        addPanelItem(panel, decrease, 28);
-        addPanelItem(panel, cycleDisplay, 32);
-        addPanelItem(panel, increase, 28);
-        addPanelItem(panel, infinite, 28);
-        addPanelItem(panel, start, 56);
-        addPanelItem(panel, stop, 50);
+
+        addPanelItem(panel, start, 50);
+        addPanelItem(panel, stop, 46);
+        addPanelItem(panel, cycleInput, 56);
+        addPanelItem(panel, decrease, 24);
+        addPanelItem(panel, increase, 24);
+        addPanelItem(panel, infinite, 24);
 
         decrease.setContentDescription("Уменьшить количество циклов");
         increase.setContentDescription("Увеличить количество циклов");
         infinite.setContentDescription("Бесконечное число циклов");
-        cycleDisplay.setContentDescription("Текущее количество циклов");
+        cycleInput.setContentDescription("Количество циклов");
+        cycleInput.setHint("циклы");
+        cycleInput.setHintTextColor(Color.LTGRAY);
+        cycleInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable text) {
+                if (text.length() == 0) return;
+                int cycles;
+                try {
+                    cycles = (int) Math.max(0, Math.min(
+                            Long.parseLong(text.toString()), Integer.MAX_VALUE));
+                } catch (NumberFormatException ignored) {
+                    return;
+                }
+                getSharedPreferences("settings", MODE_PRIVATE).edit()
+                        .putInt("cycles", cycles).apply();
+            }
+        });
+        cycleInput.setOnTouchListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_UP) {
+                floatingParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                windowManager.updateViewLayout(floatingControls, floatingParams);
+                cycleInput.requestFocus();
+                cycleInput.post(() -> {
+                    cycleInput.setSelection(cycleInput.length());
+                    InputMethodManager inputMethodManager =
+                            (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    inputMethodManager.showSoftInput(cycleInput, InputMethodManager.SHOW_IMPLICIT);
+                });
+            }
+            return true;
+        });
+        cycleInput.setOnFocusChangeListener((view, hasFocus) -> {
+            if (!hasFocus) {
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    if (!cycleInput.hasFocus() && floatingControls != null
+                            && floatingControls.isAttachedToWindow()) {
+                        hideCycleKeyboard(cycleInput);
+                        floatingParams.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                        windowManager.updateViewLayout(floatingControls, floatingParams);
+                    }
+                }, 200);
+            }
+        });
         decrease.setOnClickListener(v -> {
-            int current = savedCycleCount();
-            if (current > 0) saveCycleCount(current - 1, cycleDisplay);
+            int current = cycleCount(cycleInput);
+            setCycleCount(cycleInput, current > 0 ? current - 1 : 0);
         });
         increase.setOnClickListener(v -> {
-            int current = savedCycleCount();
-            if (current < Integer.MAX_VALUE) saveCycleCount(current + 1, cycleDisplay);
+            int current = cycleCount(cycleInput);
+            if (current < Integer.MAX_VALUE) setCycleCount(cycleInput, current + 1);
         });
-        infinite.setOnClickListener(v -> saveCycleCount(0, cycleDisplay));
+        infinite.setOnClickListener(v -> setCycleCount(cycleInput, 0));
 
         start.setOnClickListener(v -> {
-            Native.start(this, MainActivity.DEFAULT_SCRIPT, savedCycleCount());
+            int cycles = cycleCount(cycleInput);
+            setCycleCount(cycleInput, cycles);
+            dismissCycleKeyboard(cycleInput);
+            Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles);
         });
         stop.setOnClickListener(v -> Native.stop());
 
@@ -165,11 +221,13 @@ public class TapService extends AccessibilityService {
         floatingParams = new WindowManager.LayoutParams(
                 dp(304), dp(64), windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         floatingParams.gravity = Gravity.TOP | Gravity.START;
         floatingParams.x = dp(12);
         floatingParams.y = dp(100);
+        floatingParams.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
         floatingControls = panel;
         windowManager.addView(floatingControls, floatingParams);
     }
@@ -191,18 +249,35 @@ public class TapService extends AccessibilityService {
         panel.addView(item, params);
     }
 
+    private int cycleCount(EditText input) {
+        try {
+            return (int) Math.max(0, Math.min(
+                    Long.parseLong(input.getText().toString()), Integer.MAX_VALUE));
+        } catch (NumberFormatException ignored) {
+            return 10;
+        }
+    }
+
     private int savedCycleCount() {
         return getSharedPreferences("settings", MODE_PRIVATE).getInt("cycles", 10);
     }
 
-    private void updateCycleDisplay(TextView display) {
-        int cycles = savedCycleCount();
-        display.setText(cycles == 0 ? "∞" : String.valueOf(cycles));
+    private void setCycleCount(EditText input, int cycles) {
+        input.setText(String.valueOf(cycles));
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("cycles", cycles).apply();
     }
 
-    private void saveCycleCount(int cycles, TextView display) {
-        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("cycles", cycles).apply();
-        updateCycleDisplay(display);
+    private void hideCycleKeyboard(EditText input) {
+        InputMethodManager inputMethodManager =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        inputMethodManager.hideSoftInputFromWindow(input.getWindowToken(), 0);
+    }
+
+    private void dismissCycleKeyboard(EditText input) {
+        hideCycleKeyboard(input);
+        input.clearFocus();
+        floatingParams.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        windowManager.updateViewLayout(floatingControls, floatingParams);
     }
 
     private int dp(int value) {

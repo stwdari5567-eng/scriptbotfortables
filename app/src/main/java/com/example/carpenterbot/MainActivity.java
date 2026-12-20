@@ -24,11 +24,12 @@ public class MainActivity extends Activity {
         root.setPadding(32, 32, 32, 32);
 
         TextView hint = new TextView(this);
-        hint.setText("1) Включи службу доступности и разреши плавающую панель.\n2) Открой игру рядом со столом плотника.\n3) Меняй число циклов на панели кнопками − и +. Нажми ∞ для бесконечного повтора.\n4) Запускай и останавливай бота кнопками поверх игры.\n\nКаждый цикл: загрузить брёвна, через 1 ч 20 мин забрать доски и загрузить новые.\n\nПри выключении или блокировке экрана бот остановится.");
+        hint.setText("1) Включи службу доступности и разреши плавающую панель.\n2) Открой игру рядом со столом плотника.\n3) Введи число циклов на панели или измени его кнопками − и +. Нажми ∞ для бесконечного повтора.\n4) Запускай и останавливай бота кнопками поверх игры.\n\nКаждый цикл: загрузить брёвна, через 1 ч 20 мин забрать доски и загрузить новые.\n\nПри выключении или блокировке экрана бот остановится.");
         EditText cycles = new EditText(this);
         cycles.setTag("cycles");
         cycles.setHint("Количество циклов (0 = бесконечно)");
         cycles.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        cycles.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(10)});
         cycles.setText(String.valueOf(getSharedPreferences("settings", MODE_PRIVATE).getInt("cycles", 10)));
         Button access = new Button(this); access.setText("Включить службу доступности");
         Button overlay = new Button(this); overlay.setText("Разрешить плавающую панель");
@@ -80,7 +81,8 @@ public class MainActivity extends Activity {
 
     private int cycleCount(EditText field) {
         try {
-            return Math.max(0, Integer.parseInt(field.getText().toString()));
+            return (int) Math.max(0, Math.min(
+                    Long.parseLong(field.getText().toString()), Integer.MAX_VALUE));
         } catch (NumberFormatException ignored) {
             return 10;
         }
