@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(carpenterbot LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(carpenterbot SHARED engine.cpp jni_bridge.cpp)
+find_library(log-lib log)
+target_link_libraries(carpenterbot ${log-lib})

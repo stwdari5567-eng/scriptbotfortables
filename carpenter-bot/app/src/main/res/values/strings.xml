@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Carpenter Bot</string>
+    <string name="service_desc">Выполняет нажатия по экрану по сценарию</string>
+</resources>
