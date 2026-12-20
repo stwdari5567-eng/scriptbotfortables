@@ -24,7 +24,7 @@ public class MainActivity extends Activity {
         root.setPadding(32, 32, 32, 32);
 
         TextView hint = new TextView(this);
-        hint.setText("1) Включи службу доступности и разреши плавающую панель.\n2) Открой игру рядом со столом плотника.\n3) Запускай и останавливай бота кнопками поверх игры.\n\nКаждый цикл: загрузить брёвна, через 1 ч 20 мин забрать доски и загрузить новые.\n\nПри выключении или блокировке экрана бот остановится.");
+        hint.setText("1) Включи службу доступности и разреши плавающую панель.\n2) Открой игру рядом со столом плотника.\n3) Меняй число циклов на панели кнопками − и +. Нажми ∞ для бесконечного повтора.\n4) Запускай и останавливай бота кнопками поверх игры.\n\nКаждый цикл: загрузить брёвна, через 1 ч 20 мин забрать доски и загрузить новые.\n\nПри выключении или блокировке экрана бот остановится.");
         EditText cycles = new EditText(this);
         cycles.setTag("cycles");
         cycles.setHint("Количество циклов (0 = бесконечно)");
@@ -61,6 +61,11 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        EditText cycles = findViewById(android.R.id.content).findViewWithTag("cycles");
+        if (cycles != null && !cycles.hasFocus()) {
+            cycles.setText(String.valueOf(getSharedPreferences("settings", MODE_PRIVATE)
+                    .getInt("cycles", 10)));
+        }
         TapService.refreshFloatingControls();
     }
 

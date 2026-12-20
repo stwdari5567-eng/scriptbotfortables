@@ -96,7 +96,7 @@ public class TapService extends AccessibilityService {
         title.setTextColor(Color.WHITE);
         title.setTextSize(14);
         title.setGravity(Gravity.CENTER);
-        panel.addView(title, new LinearLayout.LayoutParams(dp(64), dp(48)));
+        panel.addView(title, new LinearLayout.LayoutParams(dp(48), dp(48)));
         title.setOnTouchListener(new View.OnTouchListener() {
             private float downX;
             private float downY;
@@ -121,18 +121,41 @@ public class TapService extends AccessibilityService {
             }
         });
 
+        TextView cycleDisplay = new TextView(this);
+        cycleDisplay.setTextColor(Color.WHITE);
+        cycleDisplay.setTextSize(13);
+        cycleDisplay.setGravity(Gravity.CENTER);
+        cycleDisplay.setMinWidth(dp(30));
+        updateCycleDisplay(cycleDisplay);
+
+        Button decrease = floatingButton("−");
+        Button increase = floatingButton("+");
+        Button infinite = floatingButton("∞");
         Button start = floatingButton("Старт");
         Button stop = floatingButton("Стоп");
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(dp(72), dp(44));
-        buttonParams.leftMargin = dp(4);
-        panel.addView(start, buttonParams);
-        LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(dp(72), dp(44));
-        stopParams.leftMargin = dp(4);
-        panel.addView(stop, stopParams);
+        addPanelItem(panel, decrease, 28);
+        addPanelItem(panel, cycleDisplay, 32);
+        addPanelItem(panel, increase, 28);
+        addPanelItem(panel, infinite, 28);
+        addPanelItem(panel, start, 56);
+        addPanelItem(panel, stop, 50);
+
+        decrease.setContentDescription("Уменьшить количество циклов");
+        increase.setContentDescription("Увеличить количество циклов");
+        infinite.setContentDescription("Бесконечное число циклов");
+        cycleDisplay.setContentDescription("Текущее количество циклов");
+        decrease.setOnClickListener(v -> {
+            int current = savedCycleCount();
+            if (current > 0) saveCycleCount(current - 1, cycleDisplay);
+        });
+        increase.setOnClickListener(v -> {
+            int current = savedCycleCount();
+            if (current < Integer.MAX_VALUE) saveCycleCount(current + 1, cycleDisplay);
+        });
+        infinite.setOnClickListener(v -> saveCycleCount(0, cycleDisplay));
 
         start.setOnClickListener(v -> {
-            int cycles = getSharedPreferences("settings", MODE_PRIVATE).getInt("cycles", 10);
-            Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles);
+            Native.start(this, MainActivity.DEFAULT_SCRIPT, savedCycleCount());
         });
         stop.setOnClickListener(v -> Native.stop());
 
@@ -140,7 +163,7 @@ public class TapService extends AccessibilityService {
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
         floatingParams = new WindowManager.LayoutParams(
-                dp(232), dp(64), windowType,
+                dp(304), dp(64), windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
@@ -154,10 +177,32 @@ public class TapService extends AccessibilityService {
     private Button floatingButton(String label) {
         Button button = new Button(this);
         button.setText(label);
-        button.setTextSize(12);
+        button.setTextSize(label.length() > 2 ? 11 : 13);
         button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinHeight(0);
         button.setPadding(0, 0, 0, 0);
         return button;
+    }
+
+    private void addPanelItem(LinearLayout panel, View item, int widthDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(widthDp), dp(44));
+        params.leftMargin = dp(2);
+        panel.addView(item, params);
+    }
+
+    private int savedCycleCount() {
+        return getSharedPreferences("settings", MODE_PRIVATE).getInt("cycles", 10);
+    }
+
+    private void updateCycleDisplay(TextView display) {
+        int cycles = savedCycleCount();
+        display.setText(cycles == 0 ? "∞" : String.valueOf(cycles));
+    }
+
+    private void saveCycleCount(int cycles, TextView display) {
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("cycles", cycles).apply();
+        updateCycleDisplay(display);
     }
 
     private int dp(int value) {
