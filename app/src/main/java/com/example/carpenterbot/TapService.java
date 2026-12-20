@@ -38,6 +38,7 @@ public class TapService extends AccessibilityService {
     private View floatingControls;
     private WindowManager.LayoutParams floatingParams;
     private TextView floatingTitle;
+    private EditText cycleInput;
     private View[] expandedControls;
     private boolean panelExpanded = true;
     private final Handler recoveryHandler = new Handler(Looper.getMainLooper());
@@ -110,6 +111,20 @@ public class TapService extends AccessibilityService {
         }
     }
 
+    static void prepareForAutomation() {
+        TapService service = instance;
+        if (service != null) service.preparePanelForAutomation();
+    }
+
+    private void preparePanelForAutomation() {
+        if (floatingControls == null || floatingParams == null) return;
+        if (cycleInput != null) dismissCycleKeyboard(cycleInput);
+        setPanelExpanded(false);
+        floatingParams.x = dp(12);
+        floatingParams.y = dp(12);
+        windowManager.updateViewLayout(floatingControls, floatingParams);
+    }
+
     private void showFloatingControls() {
         if (!Settings.canDrawOverlays(this)) return;
         if (floatingControls != null) return;
@@ -163,7 +178,7 @@ public class TapService extends AccessibilityService {
 
         Button start = floatingButton("Старт");
         Button stop = floatingButton("Стоп");
-        EditText cycleInput = new EditText(this);
+        cycleInput = new EditText(this);
         cycleInput.setTextColor(Color.WHITE);
         cycleInput.setTextSize(13);
         cycleInput.setGravity(Gravity.CENTER);
@@ -255,6 +270,7 @@ public class TapService extends AccessibilityService {
             int cycles = cycleCount(cycleInput);
             setCycleCount(cycleInput, cycles);
             dismissCycleKeyboard(cycleInput);
+            preparePanelForAutomation();
             Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles);
         });
         stop.setOnClickListener(v -> Native.stop());
