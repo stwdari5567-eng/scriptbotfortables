@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Carpenter Bot</string>
-    <string name="service_desc">Управляет плавающей панелью, выполняет игровой сценарий и помогает восстановиться после потери соединения</string>
+    <string name="service_desc">Управляет панелью и игровым сценарием; во время работы локально проверяет экран для восстановления соединения</string>
 </resources>

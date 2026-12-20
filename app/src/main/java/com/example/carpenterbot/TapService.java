@@ -2,6 +2,7 @@ package com.example.carpenterbot;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.graphics.Bitmap;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -11,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -45,6 +47,20 @@ public class TapService extends AccessibilityService {
     private boolean reconnectInProgress;
     private long lastReconnectAttempt;
     private long lastPromptScan;
+    private boolean screenshotMonitorActive;
+    private boolean screenshotInProgress;
+    private boolean screenshotCaptureUnavailable;
+    private final Runnable reconnectScreenMonitor = new Runnable() {
+        @Override public void run() {
+            if (!screenshotMonitorActive) return;
+            if (!Native.isRunning() && !reconnectInProgress) {
+                screenshotMonitorActive = false;
+                return;
+            }
+            if (!reconnectInProgress) requestReconnectScreenshot();
+            recoveryHandler.postDelayed(this, 3_000);
+        }
+    };
     private final BroadcastReceiver stopOnScreenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
@@ -52,6 +68,8 @@ public class TapService extends AccessibilityService {
                 Native.stop();
                 recoveryHandler.removeCallbacksAndMessages(null);
                 reconnectInProgress = false;
+                screenshotMonitorActive = false;
+                screenshotInProgress = false;
             }
         }
     };
@@ -86,10 +104,14 @@ public class TapService extends AccessibilityService {
         Native.stop();
         recoveryHandler.removeCallbacksAndMessages(null);
         reconnectInProgress = false;
+        screenshotMonitorActive = false;
+        screenshotInProgress = false;
     }
     @Override public boolean onUnbind(Intent i) {
         Native.stop();
         recoveryHandler.removeCallbacksAndMessages(null);
+        screenshotMonitorActive = false;
+        screenshotInProgress = false;
         removeFloatingControls();
         unregisterStopReceiver();
         instance = null;
@@ -98,6 +120,8 @@ public class TapService extends AccessibilityService {
     @Override public void onDestroy() {
         Native.stop();
         recoveryHandler.removeCallbacksAndMessages(null);
+        screenshotMonitorActive = false;
+        screenshotInProgress = false;
         removeFloatingControls();
         unregisterStopReceiver();
         instance = null;
@@ -114,6 +138,17 @@ public class TapService extends AccessibilityService {
     static void prepareForAutomation() {
         TapService service = instance;
         if (service != null) service.preparePanelForAutomation();
+    }
+
+    static void startReconnectMonitor() {
+        TapService service = instance;
+        if (service != null) service.startScreenshotMonitor();
+    }
+
+    private void startScreenshotMonitor() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || screenshotMonitorActive) return;
+        screenshotMonitorActive = true;
+        recoveryHandler.post(reconnectScreenMonitor);
     }
 
     private void preparePanelForAutomation() {
@@ -271,7 +306,9 @@ public class TapService extends AccessibilityService {
             setCycleCount(cycleInput, cycles);
             dismissCycleKeyboard(cycleInput);
             preparePanelForAutomation();
-            Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles);
+            if (Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles)) {
+                startScreenshotMonitor();
+            }
         });
         stop.setOnClickListener(v -> Native.stop());
 
@@ -371,6 +408,103 @@ public class TapService extends AccessibilityService {
         }
     }
 
+    private void requestReconnectScreenshot() {
+        if (screenshotInProgress || screenshotCaptureUnavailable
+                || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return;
+        }
+        screenshotInProgress = true;
+        try {
+            takeScreenshot(0, getMainExecutor(), new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult result) {
+                    HardwareBuffer buffer = result.getHardwareBuffer();
+                    Bitmap hardwareBitmap = null;
+                    Bitmap bitmap = null;
+                    try {
+                        if (buffer == null) return;
+                        hardwareBitmap = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+                        if (hardwareBitmap == null) return;
+                        bitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, false);
+                        if (bitmap != null && isReconnectDialogVisible(bitmap)) {
+                            recoverConnection();
+                        }
+                    } catch (IllegalStateException error) {
+                        screenshotCaptureUnavailable = true;
+                        android.util.Log.w("TapService", "Could not read reconnect screenshot", error);
+                        stopScreenshotMonitor();
+                        Toast.makeText(TapService.this,
+                                "Визуальный поиск перезахода недоступен", Toast.LENGTH_LONG).show();
+                    } finally {
+                        if (bitmap != null) bitmap.recycle();
+                        if (hardwareBitmap != null) hardwareBitmap.recycle();
+                        if (buffer != null) buffer.close();
+                        screenshotInProgress = false;
+                    }
+                }
+
+                @Override public void onFailure(int errorCode) {
+                    screenshotInProgress = false;
+                    screenshotCaptureUnavailable = true;
+                    android.util.Log.w("TapService",
+                            "Reconnect screenshot unavailable, error=" + errorCode);
+                    stopScreenshotMonitor();
+                    Toast.makeText(TapService.this,
+                            "Визуальный поиск перезахода недоступен", Toast.LENGTH_LONG).show();
+                }
+            });
+        } catch (IllegalStateException | SecurityException error) {
+            screenshotInProgress = false;
+            screenshotCaptureUnavailable = true;
+            android.util.Log.w("TapService", "Reconnect screenshot capture failed", error);
+            stopScreenshotMonitor();
+            Toast.makeText(this, "Визуальный поиск перезахода недоступен", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void stopScreenshotMonitor() {
+        screenshotMonitorActive = false;
+        recoveryHandler.removeCallbacks(reconnectScreenMonitor);
+    }
+
+    private boolean isReconnectDialogVisible(Bitmap bitmap) {
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        if (width < 400 || height < 300) return false;
+
+        int blueCount = 0;
+        int blueSamples = 0;
+        for (int y = (int) (height * 0.34f); y < height * 0.57f; y += 4) {
+            for (int x = (int) (width * 0.30f); x < width * 0.70f; x += 4) {
+                int color = bitmap.getPixel(x, y);
+                int red = Color.red(color);
+                int green = Color.green(color);
+                int blue = Color.blue(color);
+                blueSamples++;
+                if (red >= 35 && red <= 115 && green >= 50 && green <= 145
+                        && blue >= 65 && blue <= 165 && blue > red * 1.15f
+                        && green > red * 1.1f) {
+                    blueCount++;
+                }
+            }
+        }
+
+        int cyanCount = 0;
+        int cyanSamples = 0;
+        for (int y = (int) (height * 0.59f); y < height * 0.71f; y += 2) {
+            for (int x = (int) (width * 0.55f); x < width * 0.72f; x += 2) {
+                int color = bitmap.getPixel(x, y);
+                int red = Color.red(color);
+                int green = Color.green(color);
+                int blue = Color.blue(color);
+                cyanSamples++;
+                if (blue > 150 && green > 100 && red < 100 && blue > red * 1.7f) {
+                    cyanCount++;
+                }
+            }
+        }
+        return blueCount > blueSamples * 0.65f && cyanCount > cyanSamples * 0.01f;
+    }
+
     private boolean isReconnectPrompt(AccessibilityEvent event) {
         StringBuilder text = new StringBuilder();
         for (CharSequence item : event.getText()) {
@@ -427,6 +561,7 @@ public class TapService extends AccessibilityService {
             int cycles = savedCycleCount();
             boolean started = Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles);
             reconnectInProgress = false;
+            if (started) startScreenshotMonitor();
             Toast.makeText(this, started ? "Вернулся к столу, продолжаю" : "Не удалось продолжить сценарий",
                     Toast.LENGTH_LONG).show();
             return;
