@@ -58,7 +58,7 @@ public class TapService extends AccessibilityService {
                 return;
             }
             if (!reconnectInProgress) requestReconnectScreenshot();
-            recoveryHandler.postDelayed(this, 3_000);
+            recoveryHandler.postDelayed(this, 5_000);
         }
     };
     private final BroadcastReceiver stopOnScreenOff = new BroadcastReceiver() {
@@ -559,7 +559,7 @@ public class TapService extends AccessibilityService {
     private void moveBackToCarpenter(int step) {
         if (step == 2) {
             int cycles = savedCycleCount();
-            boolean started = Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles);
+            boolean started = Native.start(this, MainActivity.RECOVERY_SCRIPT, cycles);
             reconnectInProgress = false;
             if (started) startScreenshotMonitor();
             Toast.makeText(this, started ? "Вернулся к столу, продолжаю" : "Не удалось продолжить сценарий",
@@ -607,12 +607,33 @@ public class TapService extends AccessibilityService {
 
     // Вызывается из C++ (поток движка)
     @SuppressWarnings("unused")
-    public void tap(float fx, float fy) {
+    public void performStep(int type, float x, float y, float endX, float endY) {
         recoveryHandler.post(() -> {
-            if (Native.isRunning() && !dispatchTap(fx, fy)) {
+            if (!Native.isRunning()) return;
+            boolean dispatched = type == 1
+                    ? dispatchDrag(x, y, endX, endY)
+                    : dispatchTap(x, y);
+            if (!dispatched) {
                 Toast.makeText(this, "Не удалось выполнить нажатие", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private boolean dispatchDrag(float fromX, float fromY, float toX, float toY) {
+        DisplayMetrics dm = screenMetrics();
+        Path path = new Path();
+        path.moveTo(fromX * dm.widthPixels, fromY * dm.heightPixels);
+        path.lineTo(toX * dm.widthPixels, toY * dm.heightPixels);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 700))
+                .build();
+        return dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription completedGesture) {}
+
+            @Override public void onCancelled(GestureDescription cancelledGesture) {
+                Toast.makeText(TapService.this, "Не удалось перетащить брёвна", Toast.LENGTH_SHORT).show();
+            }
+        }, null);
     }
 
     private boolean dispatchTap(float fx, float fy) {

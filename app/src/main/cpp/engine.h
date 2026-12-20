@@ -7,22 +7,31 @@
 #include <thread>
 #include <vector>
 
+enum class StepType {
+    Tap,
+    Drag,
+    Wait
+};
+
 struct Step {
-    float x;      // 0..1 доля ширины экрана
-    float y;      // 0..1 доля высоты экрана
-    int delayMs;  // пауза ПОСЛЕ нажатия
+    StepType type;
+    float x;
+    float y;
+    float endX;
+    float endY;
+    int delayMs;
 };
 
 // Ядро: хранит сценарий и крутит его в отдельном потоке.
 class Engine {
 public:
-    using TapFn = std::function<void(float, float)>;
+    using StepFn = std::function<void(const Step&)>;
     ~Engine() { stop(); }
 
-    // Формат: "x,y,delay_ms;x,y,delay_ms;..."
+    // Форматы: "x,y,delay_ms;D,x1,y1,x2,y2,delay_ms;W,delay_ms;..."
     static std::vector<Step> parse(const std::string& text);
 
-    bool start(std::vector<Step> steps, int cycles, TapFn tap);
+    bool start(std::vector<Step> steps, int cycles, StepFn performStep);
     void stop();
     bool running() const { return running_.load(); }
 
