@@ -473,13 +473,20 @@ public class TapService extends AccessibilityService {
     // Вызывается из C++ (поток движка)
     @SuppressWarnings("unused")
     public void tap(float fx, float fy) {
-        dispatchTap(fx, fy);
+        recoveryHandler.post(() -> {
+            if (Native.isRunning() && !dispatchTap(fx, fy)) {
+                Toast.makeText(this, "Не удалось выполнить нажатие", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private boolean dispatchTap(float fx, float fy) {
         DisplayMetrics dm = screenMetrics();
         Path p = new Path();
-        p.moveTo(fx * dm.widthPixels, fy * dm.heightPixels);
+        float x = fx * dm.widthPixels;
+        float y = fy * dm.heightPixels;
+        p.moveTo(x, y);
+        p.lineTo(x + 1, y);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build();
         return dispatchGesture(g, null, null);
