@@ -35,6 +35,9 @@ public class TapService extends AccessibilityService {
     private WindowManager windowManager;
     private View floatingControls;
     private WindowManager.LayoutParams floatingParams;
+    private TextView floatingTitle;
+    private View[] expandedControls;
+    private boolean panelExpanded = true;
     private final BroadcastReceiver stopOnScreenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
@@ -96,17 +99,18 @@ public class TapService extends AccessibilityService {
         background.setCornerRadius(dp(12));
         panel.setBackground(background);
 
-        TextView title = new TextView(this);
-        title.setText("BOT");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(14);
-        title.setGravity(Gravity.CENTER);
-        panel.addView(title, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        title.setOnTouchListener(new View.OnTouchListener() {
+        floatingTitle = new TextView(this);
+        floatingTitle.setText("BOT");
+        floatingTitle.setTextColor(Color.WHITE);
+        floatingTitle.setTextSize(14);
+        floatingTitle.setGravity(Gravity.CENTER);
+        panel.addView(floatingTitle, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        floatingTitle.setOnTouchListener(new View.OnTouchListener() {
             private float downX;
             private float downY;
             private int startX;
             private int startY;
+            private boolean moved;
 
             @Override public boolean onTouch(View view, MotionEvent event) {
                 if (event.getAction() == MotionEvent.ACTION_DOWN) {
@@ -114,15 +118,22 @@ public class TapService extends AccessibilityService {
                     downY = event.getRawY();
                     startX = floatingParams.x;
                     startY = floatingParams.y;
+                    moved = false;
                     return true;
                 }
                 if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                    moved |= Math.abs(event.getRawX() - downX) > dp(5)
+                            || Math.abs(event.getRawY() - downY) > dp(5);
                     floatingParams.x = startX + Math.round(event.getRawX() - downX);
                     floatingParams.y = startY + Math.round(event.getRawY() - downY);
                     windowManager.updateViewLayout(floatingControls, floatingParams);
                     return true;
                 }
-                return event.getAction() == MotionEvent.ACTION_UP;
+                if (event.getAction() == MotionEvent.ACTION_UP) {
+                    if (!moved && !panelExpanded) setPanelExpanded(true);
+                    return true;
+                }
+                return true;
             }
         });
 
@@ -142,6 +153,7 @@ public class TapService extends AccessibilityService {
         Button decrease = floatingButton("−");
         Button increase = floatingButton("+");
         Button infinite = floatingButton("∞");
+        Button minimize = floatingButton("⌄");
 
         addPanelItem(panel, start, 50);
         addPanelItem(panel, stop, 46);
@@ -149,11 +161,14 @@ public class TapService extends AccessibilityService {
         addPanelItem(panel, decrease, 24);
         addPanelItem(panel, increase, 24);
         addPanelItem(panel, infinite, 24);
+        addPanelItem(panel, minimize, 24);
+        expandedControls = new View[]{start, stop, cycleInput, decrease, increase, infinite, minimize};
 
         decrease.setContentDescription("Уменьшить количество циклов");
         increase.setContentDescription("Увеличить количество циклов");
         infinite.setContentDescription("Бесконечное число циклов");
         cycleInput.setContentDescription("Количество циклов");
+        minimize.setContentDescription("Свернуть панель");
         cycleInput.setHint("циклы");
         cycleInput.setHintTextColor(Color.LTGRAY);
         cycleInput.addTextChangedListener(new TextWatcher() {
@@ -207,6 +222,10 @@ public class TapService extends AccessibilityService {
             if (current < Integer.MAX_VALUE) setCycleCount(cycleInput, current + 1);
         });
         infinite.setOnClickListener(v -> setCycleCount(cycleInput, 0));
+        minimize.setOnClickListener(v -> {
+            dismissCycleKeyboard(cycleInput);
+            setPanelExpanded(false);
+        });
 
         start.setOnClickListener(v -> {
             int cycles = cycleCount(cycleInput);
@@ -220,7 +239,7 @@ public class TapService extends AccessibilityService {
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
         floatingParams = new WindowManager.LayoutParams(
-                dp(304), dp(64), windowType,
+                dp(328), dp(64), windowType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -278,6 +297,17 @@ public class TapService extends AccessibilityService {
         hideCycleKeyboard(input);
         input.clearFocus();
         floatingParams.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        windowManager.updateViewLayout(floatingControls, floatingParams);
+    }
+
+    private void setPanelExpanded(boolean expanded) {
+        if (floatingControls == null || floatingParams == null) return;
+        panelExpanded = expanded;
+        for (View control : expandedControls) {
+            control.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        }
+        floatingParams.width = dp(expanded ? 328 : 64);
+        floatingParams.height = dp(expanded ? 64 : 56);
         windowManager.updateViewLayout(floatingControls, floatingParams);
     }
 
