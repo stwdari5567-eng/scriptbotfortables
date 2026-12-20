@@ -132,6 +132,7 @@ public class TapService extends AccessibilityService {
         cycleInput.setTextColor(Color.WHITE);
         cycleInput.setTextSize(13);
         cycleInput.setGravity(Gravity.CENTER);
+        cycleInput.setBackgroundColor(Color.TRANSPARENT);
         cycleInput.setSingleLine(true);
         cycleInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         cycleInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(10)});
