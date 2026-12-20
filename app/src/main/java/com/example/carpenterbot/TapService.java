@@ -306,7 +306,7 @@ public class TapService extends AccessibilityService {
             setCycleCount(cycleInput, cycles);
             dismissCycleKeyboard(cycleInput);
             preparePanelForAutomation();
-            if (Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles)) {
+            if (Native.start(this, MainActivity.scriptForScenario(this), cycles)) {
                 startScreenshotMonitor();
             }
         });
@@ -559,7 +559,7 @@ public class TapService extends AccessibilityService {
     private void moveBackToCarpenter(int step) {
         if (step == 2) {
             int cycles = savedCycleCount();
-            boolean started = Native.start(this, MainActivity.RECOVERY_SCRIPT, cycles);
+            boolean started = Native.start(this, MainActivity.scriptForScenario(this), cycles);
             reconnectInProgress = false;
             if (started) startScreenshotMonitor();
             Toast.makeText(this, started ? "Вернулся к столу, продолжаю" : "Не удалось продолжить сценарий",
