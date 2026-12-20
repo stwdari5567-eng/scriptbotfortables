@@ -2,6 +2,7 @@ package com.example.carpenterbot;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -23,6 +24,7 @@ import android.widget.EditText;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.view.accessibility.AccessibilityEvent;
 import android.provider.Settings;
 import android.text.Editable;
@@ -38,11 +40,17 @@ public class TapService extends AccessibilityService {
     private TextView floatingTitle;
     private View[] expandedControls;
     private boolean panelExpanded = true;
+    private final Handler recoveryHandler = new Handler(Looper.getMainLooper());
+    private boolean reconnectInProgress;
+    private long lastReconnectAttempt;
+    private long lastPromptScan;
     private final BroadcastReceiver stopOnScreenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
             if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_SHUTDOWN.equals(action)) {
                 Native.stop();
+                recoveryHandler.removeCallbacksAndMessages(null);
+                reconnectInProgress = false;
             }
         }
     };
@@ -62,10 +70,25 @@ public class TapService extends AccessibilityService {
         }
         showFloatingControls();
     }
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
-    @Override public void onInterrupt() { Native.stop(); }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        long now = System.currentTimeMillis();
+        if (reconnectInProgress || now - lastReconnectAttempt < 60_000
+                || now - lastPromptScan < 500) {
+            return;
+        }
+        lastPromptScan = now;
+        if (isReconnectPrompt(event)) {
+            recoverConnection();
+        }
+    }
+    @Override public void onInterrupt() {
+        Native.stop();
+        recoveryHandler.removeCallbacksAndMessages(null);
+        reconnectInProgress = false;
+    }
     @Override public boolean onUnbind(Intent i) {
         Native.stop();
+        recoveryHandler.removeCallbacksAndMessages(null);
         removeFloatingControls();
         unregisterStopReceiver();
         instance = null;
@@ -73,6 +96,7 @@ public class TapService extends AccessibilityService {
     }
     @Override public void onDestroy() {
         Native.stop();
+        recoveryHandler.removeCallbacksAndMessages(null);
         removeFloatingControls();
         unregisterStopReceiver();
         instance = null;
@@ -331,15 +355,124 @@ public class TapService extends AccessibilityService {
         }
     }
 
+    private boolean isReconnectPrompt(AccessibilityEvent event) {
+        StringBuilder text = new StringBuilder();
+        for (CharSequence item : event.getText()) {
+            text.append(item).append(' ');
+        }
+        CharSequence description = event.getContentDescription();
+        if (description != null) text.append(description).append(' ');
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null) {
+            appendNodeText(root, text, 0, new int[]{0});
+            root.recycle();
+        }
+        String content = text.toString().toLowerCase(java.util.Locale.ROOT);
+        boolean russianConnectionLost = (content.contains("соединен") || content.contains("связ"))
+                && content.contains("потер");
+        boolean englishConnectionLost = content.contains("connection") && content.contains("lost");
+        return russianConnectionLost
+                || content.contains("потеряли связь с игровым сервером")
+                || content.contains("перезапустите игру")
+                || englishConnectionLost
+                || content.contains("restart game");
+    }
+
+    private void appendNodeText(AccessibilityNodeInfo node, StringBuilder text, int depth, int[] count) {
+        if (depth > 12 || count[0]++ > 120) return;
+        CharSequence nodeText = node.getText();
+        if (nodeText != null) text.append(nodeText).append(' ');
+        CharSequence description = node.getContentDescription();
+        if (description != null) text.append(description).append(' ');
+        for (int i = 0; i < node.getChildCount() && count[0] <= 120; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                appendNodeText(child, text, depth + 1, count);
+                child.recycle();
+            }
+        }
+    }
+
+    private void recoverConnection() {
+        reconnectInProgress = true;
+        lastReconnectAttempt = System.currentTimeMillis();
+        Native.stop();
+        Toast.makeText(this, "Потеряно соединение — перезапускаю игру", Toast.LENGTH_LONG).show();
+        if (!dispatchTap(0.63f, 0.64f)) {
+            reconnectInProgress = false;
+            Toast.makeText(this, "Не удалось нажать «Перезапустить»", Toast.LENGTH_LONG).show();
+            return;
+        }
+        recoveryHandler.postDelayed(() -> moveBackToCarpenter(0), 25_000);
+    }
+
+    private void moveBackToCarpenter(int step) {
+        if (step == 2) {
+            int cycles = savedCycleCount();
+            boolean started = Native.start(this, MainActivity.DEFAULT_SCRIPT, cycles);
+            reconnectInProgress = false;
+            Toast.makeText(this, started ? "Вернулся к столу, продолжаю" : "Не удалось продолжить сценарий",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        float[][] directions = {{0.10f, 0.85f}, {0.20f, 0.83f}};
+        long[] durations = {3_500, 5_500};
+        float centerX = 0.14f;
+        float centerY = 0.71f;
+        float targetX = directions[step][0];
+        float targetY = directions[step][1];
+        DisplayMetrics metrics = screenMetrics();
+
+        Path path = new Path();
+        float originX = centerX * metrics.widthPixels;
+        float originY = centerY * metrics.heightPixels;
+        float endX = targetX * metrics.widthPixels;
+        float endY = targetY * metrics.heightPixels;
+        path.moveTo(originX, originY);
+        path.lineTo(endX, endY);
+        for (int i = 0; i < 80; i++) {
+            path.lineTo(endX + (i % 2 == 0 ? 2 : 0), endY);
+        }
+
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, durations[step]))
+                .build();
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription completedGesture) {
+                recoveryHandler.postDelayed(() -> moveBackToCarpenter(step + 1), 1_000);
+            }
+
+            @Override public void onCancelled(GestureDescription cancelledGesture) {
+                reconnectInProgress = false;
+                Toast.makeText(TapService.this, "Движение к столу не удалось", Toast.LENGTH_LONG).show();
+            }
+        }, null);
+        if (!dispatched) {
+            reconnectInProgress = false;
+            Toast.makeText(this, "Движение к столу не удалось", Toast.LENGTH_LONG).show();
+        }
+    }
+
     // Вызывается из C++ (поток движка)
     @SuppressWarnings("unused")
     public void tap(float fx, float fy) {
-        DisplayMetrics dm = new DisplayMetrics();
-        getDisplay().getRealMetrics(dm);
+        dispatchTap(fx, fy);
+    }
+
+    private boolean dispatchTap(float fx, float fy) {
+        DisplayMetrics dm = screenMetrics();
         Path p = new Path();
         p.moveTo(fx * dm.widthPixels, fy * dm.heightPixels);
         GestureDescription g = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build();
-        dispatchGesture(g, null, null);
+        return dispatchGesture(g, null, null);
+    }
+
+    private DisplayMetrics screenMetrics() {
+        DisplayMetrics metrics = new DisplayMetrics();
+        WindowManager manager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        manager.getDefaultDisplay().getRealMetrics(metrics);
+        return metrics;
     }
 }
