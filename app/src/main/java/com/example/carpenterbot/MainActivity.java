@@ -7,8 +7,7 @@ import android.provider.Settings;
 import android.widget.*;
 
 public class MainActivity extends Activity {
-    // Сценарий "x,y,пауза_мс" (x,y — доли экрана). Подгони под своё устройство.
-    static final String DEFAULT_SCRIPT =
+    private static final String DEFAULT_SCRIPT =
         "0.52,0.55,1500;" +   // открыть стол плотника
         "0.32,0.08,700;"  +   // вкладка «Ресурсы»
         "0.23,0.24,1200;" +   // стопка брёвен -> 20 шт. в слот, крафт пошёл
@@ -24,9 +23,7 @@ public class MainActivity extends Activity {
         root.setPadding(32, 32, 32, 32);
 
         TextView hint = new TextView(this);
-        hint.setText("1) Включи службу доступности «Carpenter Bot».\n2) Открой игру рядом со столом плотника.\n3) Нажми «Старт», свернись в игру.\nКаждый цикл: положить брёвна, через 1 ч 20 мин забрать доски и загрузить новые брёвна.");
-        EditText script = new EditText(this);
-        script.setText(DEFAULT_SCRIPT.replace(";", ";\n"));
+        hint.setText("1) Включи службу доступности «Carpenter Bot».\n2) Открой игру рядом со столом плотника.\n3) Нажми «Старт» и вернись в игру.\n\nКаждый цикл: загрузить брёвна, через 1 ч 20 мин забрать доски и загрузить новые.\n\nПри выключении или блокировке экрана бот остановится.");
         EditText cycles = new EditText(this);
         cycles.setHint("Количество циклов (0 = бесконечно)");
         cycles.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -38,13 +35,12 @@ public class MainActivity extends Activity {
         access.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         start.setOnClickListener(v -> {
             if (TapService.instance == null) { toast("Сначала включи службу доступности"); return; }
-            String s = script.getText().toString().replace("\n", "").trim();
             int n = 0; try { n = Integer.parseInt(cycles.getText().toString()); } catch (Exception ignored) {}
-            toast(Native.start(TapService.instance, s, n) ? "Запущено" : "Ошибка в сценарии");
+            toast(Native.start(TapService.instance, DEFAULT_SCRIPT, n) ? "Запущено" : "Не удалось запустить");
         });
         stop.setOnClickListener(v -> { Native.stop(); toast("Остановлено"); });
 
-        for (android.view.View v : new android.view.View[]{hint, script, cycles, access, start, stop}) root.addView(v);
+        for (android.view.View v : new android.view.View[]{hint, cycles, access, start, stop}) root.addView(v);
         ScrollView sv = new ScrollView(this); sv.addView(root);
         setContentView(sv);
     }
